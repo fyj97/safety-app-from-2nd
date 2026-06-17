@@ -1,0 +1,10 @@
+# CPU-only fallback (no CUDA)
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+numpy==1.24.4
+torch==2.4.1
+opencv-python==4.8.1.78
+imageio==2.34.1
+imageio-ffmpeg==0.4.9
+paho-mqtt==2.1.0
+flask==3.0.3

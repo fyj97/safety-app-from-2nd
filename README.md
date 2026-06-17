@@ -4,15 +4,15 @@ Camera detection → top-view coordinate transform → live visualization (OpenC
 
 ## Setup
 
+**Python 3.8** (conda or venv). On the CUDA server:
+
 ```bash
+conda create -n safety-app python=3.8 -y
+conda activate safety-app
 pip install -r requirements.txt
 ```
 
-If you see a NumPy 2.x compatibility error with PyTorch, downgrade NumPy:
-
-```bash
-pip install "numpy<2"
-```
+`requirements.txt` pins **torch 2.4.1+cu118** (CUDA 11.8). For CPU-only machines use `requirements-cpu.txt` instead.
 
 Bundled assets:
 
