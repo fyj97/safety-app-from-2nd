@@ -8,6 +8,12 @@ Camera detection → top-view coordinate transform → live visualization (OpenC
 pip install -r requirements.txt
 ```
 
+If you see a NumPy 2.x compatibility error with PyTorch, downgrade NumPy:
+
+```bash
+pip install "numpy<2"
+```
+
 Bundled assets:
 
 - `models/coordinate_transform_model_2ndF-1k_new.pt` – PyTorch coord transform weights

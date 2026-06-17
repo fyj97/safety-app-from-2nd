@@ -1,7 +1,7 @@
-torch
+numpy<2
+torch>=2.0.0
 opencv-python
 imageio
 imageio-ffmpeg
-numpy
 paho-mqtt
 flask>=3.0.0
