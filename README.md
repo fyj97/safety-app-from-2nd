@@ -1,22 +1,22 @@
 # Safety App from 2nd Floor
 
-将 **相机视角检测框** 转换为 **俯视图坐标**，并通过 MQTT 实时推送到 Web 或 OpenCV 窗口展示。适用于 2nd Floor 路口数字孪生演示。
+Transforms **camera-view detection boxes** into **top-view coordinates** and streams them over MQTT to a web UI or OpenCV window. Built for the 2nd Floor intersection digital-twin demo.
 
-**在线演示流程：** 本地 track 数据 → MQTT 模拟器 → 公共 Broker → Web/可视化消费端
-
----
-
-## 功能
-
-- 相机 bbox 底边中点 → 俯视图 (1920×1080) 坐标（PyTorch MLP）
-- MQTT JSON 流接入（与 DeepStream / 外部检测源兼容）
-- **Web 可视化**（Flask + SSE，手机友好，居中裁剪路口区域）
-- **OpenCV 实时窗口**（`live_viz.py`）
-- **离线批处理**（JSON + GIF 动画）
+**Demo flow:** local track data → MQTT simulator → public broker → web / visualization consumer
 
 ---
 
-## 架构
+## Features
+
+- Camera bbox bottom-center → top-view point (1920×1080) via PyTorch MLP
+- MQTT JSON stream (compatible with DeepStream / external detection sources)
+- **Web visualization** (Flask + SSE, mobile-friendly, center-cropped intersection view)
+- **OpenCV live window** (`live_viz.py`)
+- **Offline batch processing** (JSON + GIF animation)
+
+---
+
+## Architecture
 
 ```
 sample_data/track/*.txt
@@ -27,22 +27,22 @@ sample_data/track/*.txt
         │                                    │
         │                                    ▼
         │                          web_app.py / live_viz.py
-        │                          (subscribe → 坐标转换 → 渲染)
+        │                          (subscribe → transform → render)
         ▼
-   (可选) mqtt_consumer.py → 录制 JSON / GIF
+   (optional) mqtt_consumer.py → record JSON / GIF
 ```
 
 ---
 
-## 环境要求
+## Requirements
 
-| 项目 | 版本 |
-|------|------|
+| Item | Version |
+|------|---------|
 | Python | **3.8** |
-| PyTorch | 2.4.1+cu118（CUDA 11.8）或 CPU 版 |
-| NumPy | 1.24.4（**不要用 NumPy 2.x**） |
+| PyTorch | 2.4.1+cu118 (CUDA 11.8) or CPU build |
+| NumPy | 1.24.4 (**do not use NumPy 2.x**) |
 
-### 安装
+### Install
 
 ```bash
 git clone https://github.com/fyj97/safety-app-from-2nd.git
@@ -50,11 +50,11 @@ cd safety-app-from-2nd
 
 conda create -n safety-app python=3.8 -y
 conda activate safety-app
-pip install -r requirements.txt          # CUDA 服务器
-# pip install -r requirements-cpu.txt    # 无 GPU 机器
+pip install -r requirements.txt          # CUDA server
+# pip install -r requirements-cpu.txt    # CPU-only machine
 ```
 
-验证 CUDA（可选）：
+Verify CUDA (optional):
 
 ```bash
 python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
@@ -62,91 +62,91 @@ python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 
 ---
 
-## 快速开始
+## Quick Start
 
-### Web 应用（推荐，支持手机）
+### Web app (recommended, mobile-friendly)
 
-需要 **两个终端**：
+Run in **two terminals**:
 
 ```bash
-# 终端 1：推送 MQTT 检测流
+# Terminal 1: publish MQTT detection stream
 python mqtt_simulator.py --loop
 
-# 终端 2：Web 服务
+# Terminal 2: web server
 python web_app.py
 ```
 
-- 服务器本机：http://localhost:5000/
-- 手机 / 远程：`http://<服务器公网IP>:5000/`（不要用 `localhost`）
-- 启动时终端会打印可访问的 URL
+- On the server: http://localhost:5000/
+- Phone / remote: `http://<server-public-ip>:5000/` (not `localhost`)
+- Startup logs print reachable URLs
 
-自定义端口：
+Custom port:
 
 ```bash
 PORT=5001 python web_app.py
 ```
 
-### OpenCV 实时窗口
+### OpenCV live window
 
 ```bash
 python mqtt_simulator.py --loop
 python live_viz.py
 ```
 
-### 离线批处理
+### Offline batch
 
 ```bash
 python run.py --start 0 --end 100
-# 输出：output/topview_json/  output/animation.gif
+# Output: output/topview_json/  output/animation.gif
 ```
 
 ---
 
-## 仓库结构
+## Project layout
 
 ```
-├── web_app.py              # Flask Web + SSE 实时俯视图
-├── mqtt_simulator.py       # 从 track txt 模拟 MQTT 发布
-├── live_viz.py             # OpenCV 实时窗口入口
-├── live_visualizer.py      # 实时渲染核心逻辑
-├── mqtt_consumer.py        # MQTT 订阅录制 JSON/GIF
-├── run.py                  # 离线批处理
-├── coordinate_transform.py # 坐标转换模型
-├── track_parser.py         # track txt 解析
-├── mqtt_format.py          # MQTT JSON 编解码
-├── visualize.py            # 俯视图绘制 / 动画
-├── models/                 # PyTorch 权重
-├── assets/top-view-bkg.png # 俯视图背景
-├── sample_data/track/      # 1000 帧示例 track 数据
+├── web_app.py              # Flask web + SSE top-view stream
+├── mqtt_simulator.py       # Publish track txt as MQTT JSON
+├── live_viz.py             # OpenCV live window entry point
+├── live_visualizer.py      # Live rendering core
+├── mqtt_consumer.py        # Subscribe and record JSON/GIF
+├── run.py                  # Offline batch pipeline
+├── coordinate_transform.py # Coordinate transform model
+├── track_parser.py         # Track txt parser
+├── mqtt_format.py          # MQTT JSON encode/decode
+├── visualize.py            # Top-view drawing / animation
+├── models/                 # PyTorch weights
+├── assets/top-view-bkg.png # Top-view background
+├── sample_data/track/      # 1000 sample track frames
 ├── scripts/firewall-port.sh
-├── requirements.txt        # CUDA 依赖
-└── requirements-cpu.txt    # CPU 依赖
+├── requirements.txt        # CUDA dependencies
+└── requirements-cpu.txt    # CPU dependencies
 ```
 
 ---
 
-## 坐标转换
+## Coordinate transform
 
-| 项目 | 说明 |
-|------|------|
-| 模型 | MLP：2 → 64 → 128 → 64 → 2 |
-| 权重 | `models/coordinate_transform_model_2ndF-1k_new.pt` |
-| 输入 | bbox 底边中点，归一化：`x=(x1+x2)/(2×3840)`, `y=y2/2160` |
-| 输出 | 俯视图像素坐标，约 1920×1080 |
-| 绘制类别 | `car`, `truck`, `bus`, `person` |
+| Item | Detail |
+|------|--------|
+| Model | MLP: 2 → 64 → 128 → 64 → 2 |
+| Weights | `models/coordinate_transform_model_2ndF-1k_new.pt` |
+| Input | Bbox bottom-center, normalized: `x=(x1+x2)/(2×3840)`, `y=y2/2160` |
+| Output | Top-view pixel coords (~1920×1080) |
+| Plotted classes | `car`, `truck`, `bus`, `person` |
 
 ---
 
-## MQTT 默认配置
+## MQTT defaults
 
-| 设置 | 值 |
-|------|-----|
+| Setting | Value |
+|---------|-------|
 | Broker | `broker.emqx.io` |
 | Port | `1883` |
 | Topic | `digital_twin/detection` |
-| 发布帧率 | 10 fps（源数据约 30 fps，默认 1/3 抽帧） |
+| Publish rate | 10 fps (source ~30 fps, default 1/3 frame skip) |
 
-### 消息格式（JSON）
+### Message format (JSON)
 
 ```json
 {
@@ -158,44 +158,44 @@ python run.py --start 0 --end 100
 }
 ```
 
-接入真实检测源时，向同一 topic 发布上述格式即可，无需改 `web_app.py` 的数据管线。
+To connect a real detector, publish this format to the same topic — no changes needed in `web_app.py`.
 
 ---
 
-## 常用命令行参数
+## CLI reference
 
 ### `mqtt_simulator.py`
 
-| 参数 | 说明 |
-|------|------|
-| `--loop` | 播完后循环 |
-| `--track-dir PATH` | track txt 目录（默认 `sample_data/track/`） |
-| `--start` / `--end` | 帧范围 |
-| `--fps` | MQTT 发布帧率（默认 10） |
-| `--vehicles-only` | 只发布车辆 |
-| `--broker` / `--topic` | 自定义 Broker / Topic |
+| Flag | Description |
+|------|-------------|
+| `--loop` | Loop playback when finished |
+| `--track-dir PATH` | Track txt directory (default `sample_data/track/`) |
+| `--start` / `--end` | Frame range |
+| `--fps` | MQTT publish rate (default 10) |
+| `--vehicles-only` | Publish vehicles only |
+| `--broker` / `--topic` | Custom broker / topic |
 
 ### `run.py`
 
-| 参数 | 说明 |
-|------|------|
-| `--start` / `--end` | 帧范围 |
-| `--output-dir` | 输出目录 |
-| `--fps` | GIF 帧率 |
-| `--skip-json` | 不写 JSON |
+| Flag | Description |
+|------|-------------|
+| `--start` / `--end` | Frame range |
+| `--output-dir` | Output directory |
+| `--fps` | GIF frame rate |
+| `--skip-json` | Skip per-frame JSON |
 
 ### `live_viz.py`
 
-| 参数 | 说明 |
-|------|------|
-| `--trail` | 轨迹长度（默认 12） |
-| `--background` | 背景图路径 |
+| Flag | Description |
+|------|-------------|
+| `--trail` | Trajectory length (default 12) |
+| `--background` | Background image path |
 
 ---
 
-## 服务器部署
+## Server deployment
 
-### 1. 拉代码并安装依赖
+### 1. Clone and install
 
 ```bash
 git clone https://github.com/fyj97/safety-app-from-2nd.git
@@ -204,9 +204,9 @@ conda activate safety-app
 pip install -r requirements.txt
 ```
 
-### 2. 防火墙放行端口
+### 2. Open firewall port
 
-若 `ufw` 已启用且未放行 5000，外网无法访问：
+If `ufw` is active and port 5000 is not allowed, external clients cannot connect:
 
 ```bash
 sudo ufw allow 5000/tcp
@@ -214,69 +214,69 @@ sudo ufw reload
 sudo ufw status | grep 5000
 ```
 
-或使用脚本：
+Or use the helper script:
 
 ```bash
 sudo bash scripts/firewall-port.sh 5000
 ```
 
-若 5000 未开放，可改用已放行的端口（例如 5001）：
+If 5000 is blocked upstream, use an already-open port (e.g. 5001):
 
 ```bash
 sudo ufw allow 5001/tcp
 PORT=5001 python web_app.py
 ```
 
-### 3. 后台运行（tmux 示例）
+### 3. Run in background (tmux)
 
 ```bash
 tmux new -s safety
 conda activate safety-app
 python mqtt_simulator.py --loop
-# Ctrl+B, D  detached
+# Ctrl+B, D to detach
 
 tmux new -s web
 conda activate safety-app
 python web_app.py
 ```
 
-### 4. 远程访问检查
+### 4. Connectivity checks
 
 ```bash
-# 服务器上
+# On server
 curl -I http://127.0.0.1:5000/
 ss -tlnp | grep 5000
 
-# 本地 Windows
-Test-NetConnection <服务器IP> -Port 5000
+# From local Windows
+Test-NetConnection <server-ip> -Port 5000
 ```
 
 ---
 
-## Web 界面说明
+## Web UI
 
-- 俯视图背景 + 车辆/行人轨迹 + 车辆线性预测（虚线）
-- 居中裁剪横向 **50%** 区域，便于手机竖屏查看路口
-- **Alert** 按钮触发警告横幅与提示音
-- 左下角 HUD：帧号、目标数量
-
----
-
-## 故障排查
-
-| 现象 | 可能原因 | 处理 |
-|------|----------|------|
-| 手机打不开页面 | 用了 `localhost` | 改用 `http://<公网IP>:5000/` |
-| 外网超时 | `ufw` 未放行端口 | `sudo ufw allow 5000/tcp` |
-| 页面空白无动画 | 未运行 simulator | 另开终端 `python mqtt_simulator.py --loop` |
-| NumPy 2.x 报错 | PyTorch 不兼容 | `pip install "numpy<2"` 或重装 `requirements.txt` |
-| 服务器本机可开、外网不行 | 上游网络防火墙 | 换 80/443 端口或联系网管 |
+- Top-view background + vehicle/person trails + linear prediction for vehicles (dashed)
+- Center **50% horizontal crop** for mobile portrait viewing
+- **Alert** button triggers warning banner and beep
+- HUD: frame index and object count
 
 ---
 
-## 示例数据
+## Troubleshooting
 
-`sample_data/track/` 内含 **1000 帧**（`0.txt` ~ `999.txt`）示例 track 文件，格式：
+| Symptom | Likely cause | Fix |
+|---------|--------------|-----|
+| Phone cannot open page | Used `localhost` | Use `http://<public-ip>:5000/` |
+| External timeout | `ufw` blocking port | `sudo ufw allow 5000/tcp` |
+| Page loads, no animation | Simulator not running | Run `python mqtt_simulator.py --loop` in another terminal |
+| NumPy 2.x error | PyTorch incompatibility | `pip install "numpy<2"` or reinstall `requirements.txt` |
+| Works on server, not externally | Upstream network firewall | Try port 80/443 or contact network admin |
+
+---
+
+## Sample data
+
+`sample_data/track/` contains **1000 frames** (`0.txt` ~ `999.txt`). File format:
 
 ```
 <timestamp_ns>
@@ -285,7 +285,7 @@ Test-NetConnection <服务器IP> -Port 5000
 ...
 ```
 
-完整数据集（约 2.5 万帧）需自行准备，通过 `--track-dir` 指定路径。
+For the full dataset (~25k frames), provide your own path via `--track-dir`.
 
 ---
 
