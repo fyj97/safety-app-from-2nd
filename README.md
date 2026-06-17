@@ -12,7 +12,7 @@ Bundled assets:
 
 - `models/coordinate_transform_model_2ndF-1k_new.pt` – PyTorch coord transform weights
 - `assets/top-view-bkg.png` – top-view background (1920×1080)
-- `sample_data/track/` – sample MQTT-style track txt frames for simulation
+- `sample_data/track/` – 1000 sample MQTT-style track txt frames for simulation
 
 ## Run
 
