@@ -26,7 +26,9 @@ python mqtt_simulator.py --loop
 python web_app.py
 ```
 
-Open http://localhost:5000/
+Open http://localhost:5000/ on the server machine.
+
+**Phone / remote access:** use `http://<server-ip>:5000/` (not `localhost`). On startup, `web_app.py` prints reachable URLs. Open TCP port 5000 in the server firewall and cloud security group if needed.
 
 **OpenCV live window**
 

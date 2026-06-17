@@ -10,6 +10,7 @@ Open http://localhost:5000/
 from __future__ import annotations
 
 import json
+import os
 import queue
 import socket
 import threading
@@ -36,6 +37,29 @@ TOPVIEW_H = 1080
 app = Flask(__name__)
 message_queue: queue.Queue[str] = queue.Queue()
 transform_model = None
+
+
+def _local_urls(port: int) -> list[str]:
+  urls = [f"http://127.0.0.1:{port}/"]
+  try:
+    hostname = socket.gethostname()
+    for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+      ip = info[4][0]
+      if not ip.startswith("127."):
+        urls.append(f"http://{ip}:{port}/")
+  except OSError:
+    pass
+  # Also probe a common outbound interface (works on many Linux cloud VMs).
+  try:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+      s.connect(("8.8.8.8", 80))
+      ip = s.getsockname()[0]
+      url = f"http://{ip}:{port}/"
+      if url not in urls:
+        urls.append(url)
+  except OSError:
+    pass
+  return urls
 
 
 def _resolve_broker(host: str) -> str:
@@ -443,7 +467,11 @@ def stream():
 
 
 if __name__ == "__main__":
+  port = int(os.environ.get("PORT", "5000"))
   _load_transform_model()
   start_mqtt_subscriber()
-  print("[web_app] http://localhost:5000/", flush=True)
-  app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)
+  print("[web_app] Open in browser:", flush=True)
+  for url in _local_urls(port):
+    print(f"  {url}", flush=True)
+  print("[web_app] Phone: use the LAN/public IP above (not localhost).", flush=True)
+  app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
