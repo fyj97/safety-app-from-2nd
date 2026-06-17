@@ -1,0 +1,52 @@
+# Safety App from 2nd Floor
+
+Camera detection → top-view coordinate transform → live visualization (OpenCV or web).
+
+## Setup
+
+```bash
+pip install -r requirements.txt
+```
+
+Bundled assets:
+
+- `models/coordinate_transform_model_2ndF-1k_new.pt` – PyTorch coord transform weights
+- `assets/top-view-bkg.png` – top-view background (1920×1080)
+- `sample_data/track/` – sample MQTT-style track txt frames for simulation
+
+## Run
+
+**Web app (recommended)**
+
+```bash
+# terminal 1
+python mqtt_simulator.py --loop
+
+# terminal 2
+python web_app.py
+```
+
+Open http://localhost:5000/
+
+**OpenCV live window**
+
+```bash
+python mqtt_simulator.py --loop
+python live_viz.py
+```
+
+**Offline batch**
+
+```bash
+python run.py --start 0 --end 50
+```
+
+## MQTT defaults
+
+| Setting | Value |
+|---------|-------|
+| Broker | `broker.emqx.io:1883` |
+| Topic | `digital_twin/detection` |
+| Publish rate | 10 fps (from ~30 fps source) |
+
+Use `--track-dir` to point at your own track txt folder.

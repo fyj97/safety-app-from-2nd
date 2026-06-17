@@ -1,0 +1,7 @@
+torch
+opencv-python
+imageio
+imageio-ffmpeg
+numpy
+paho-mqtt
+flask>=3.0.0
