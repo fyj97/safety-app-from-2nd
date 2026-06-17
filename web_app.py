@@ -211,9 +211,9 @@ def index():
       border-radius: 12px;
       box-shadow: 0 8px 32px rgba(0,0,0,0.5);
       overflow: hidden;
-      max-width: 100%;
+      width: min(100vw - 32px, 544px);
     }
-    canvas { display: block; max-width: 100%; height: auto; }
+    canvas { display: block; width: 100%; height: auto; }
     #legend {
       padding: 8px 20px 16px;
       font-size: 0.8rem;
@@ -237,7 +237,7 @@ def index():
   </header>
   <main>
     <div id="canvas-container">
-      <canvas id="scene" width="1088" height="720"></canvas>
+      <canvas id="scene" width="544" height="720"></canvas>
     </div>
   </main>
   <div id="legend">
@@ -256,6 +256,13 @@ def index():
     const H = canvas.height;
     const X_MAX = {{ x_max }};
     const Y_MAX = {{ y_max }};
+    // Center crop: keep middle 50% width (intersection area), full height.
+    const VIEW_X0 = X_MAX * 0.25;
+    const VIEW_X1 = X_MAX * 0.75;
+    const VIEW_Y0 = 0;
+    const VIEW_Y1 = Y_MAX;
+    const VIEW_W = VIEW_X1 - VIEW_X0;
+    const VIEW_H = VIEW_Y1 - VIEW_Y0;
 
     const CLASS_COLORS = {
       car: '#ffb450',
@@ -292,8 +299,10 @@ def index():
     };
 
     function scale(x, y) {
-      const sx = (Math.max(0, Math.min(X_MAX, x)) / X_MAX) * W;
-      const sy = (Math.max(0, Math.min(Y_MAX, y)) / Y_MAX) * H;
+      const cx = Math.max(VIEW_X0, Math.min(VIEW_X1, x));
+      const cy = Math.max(VIEW_Y0, Math.min(VIEW_Y1, y));
+      const sx = ((cx - VIEW_X0) / VIEW_W) * W;
+      const sy = ((cy - VIEW_Y0) / VIEW_H) * H;
       return [sx, sy];
     }
 
@@ -332,7 +341,11 @@ def index():
 
     function clearCanvas() {
       if (backgroundImage) {
-        ctx.drawImage(backgroundImage, 0, 0, W, H);
+        ctx.drawImage(
+          backgroundImage,
+          VIEW_X0, VIEW_Y0, VIEW_W, VIEW_H,
+          0, 0, W, H
+        );
       } else {
         ctx.fillStyle = '#0d1117';
         ctx.fillRect(0, 0, W, H);
