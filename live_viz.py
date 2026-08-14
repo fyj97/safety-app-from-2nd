@@ -23,9 +23,9 @@ from visualize import DEFAULT_BACKGROUND
 ROOT = Path(__file__).resolve().parent
 DEFAULT_MODEL = ROOT / "models" / "coordinate_transform_model_2ndF-1k_new.pt"
 
-DEFAULT_BROKER = "broker.emqx.io"
+DEFAULT_BROKER = "34.150.228.188"
 DEFAULT_PORT = 1883
-DEFAULT_TOPIC = "digital_twin/detection"
+DEFAULT_TOPIC = "digital_twin/app"
 
 
 def main() -> None:

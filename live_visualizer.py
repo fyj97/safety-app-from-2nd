@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from coordinate_transform import load_model, transform_frame_objects
-from mqtt_format import parse_mqtt_payload
+from mqtt_format import ObjectStreamAssembler
 from track_parser import TrackFrame
 from visualize import DEFAULT_BACKGROUND, TopViewAnimator
 
@@ -36,6 +36,7 @@ class LiveTopViewVisualizer:
       background_path=str(background) if background else None,
       trail_length=trail_length,
     )
+    self.assembler = ObjectStreamAssembler()
     self.queue: queue.Queue[TrackFrame] = queue.Queue(maxsize=queue_size)
     self.running = True
     self.total_frames = 0
@@ -46,7 +47,9 @@ class LiveTopViewVisualizer:
     self._render_times: list[float] = []
 
   def push_payload(self, payload: bytes) -> None:
-    frame = parse_mqtt_payload(payload)
+    frame = self.assembler.add(payload)
+    if frame is None:
+      return
     now = time.time()
     with self._lock:
       self.total_frames += 1

@@ -22,14 +22,14 @@ import paho.mqtt.client as mqtt
 from coordinate_transform import load_model, transform_frame_objects
 from live_visualizer import LiveTopViewVisualizer
 from visualize import DEFAULT_BACKGROUND
-from mqtt_format import parse_mqtt_payload
+from mqtt_format import ObjectStreamAssembler
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_MODEL = ROOT / "models" / "coordinate_transform_model_2ndF-1k_new.pt"
 
-DEFAULT_BROKER = "broker.emqx.io"
+DEFAULT_BROKER = "34.150.228.188"
 DEFAULT_PORT = 1883
-DEFAULT_TOPIC = "digital_twin/detection"
+DEFAULT_TOPIC = "digital_twin/app"
 
 
 def main() -> None:
@@ -57,6 +57,7 @@ def main() -> None:
   frames_rgb: list = []
   frame_count = 0
   animator = LiveTopViewVisualizer(args.model, args.background).animator
+  assembler = ObjectStreamAssembler()
 
   def on_connect(client, userdata, flags, reason_code, properties):
     print(f"[consumer] connected: {reason_code}", flush=True)
@@ -65,7 +66,9 @@ def main() -> None:
   def on_message(client, userdata, msg):
     nonlocal frame_count
     try:
-      frame = parse_mqtt_payload(msg.payload)
+      frame = assembler.add(msg.payload)
+      if frame is None:
+        return
       objects = transform_frame_objects(model, frame)
       with open(json_dir / f"{frame_count:06d}.json", "w", encoding="utf-8") as f:
         json.dump({"frame": frame.index, "objects": objects}, f, indent=2)

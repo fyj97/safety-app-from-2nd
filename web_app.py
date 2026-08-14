@@ -1,9 +1,11 @@
 """
 Safety Warning web app (same pattern as safety-webapp).
 
-Data pipeline unchanged:
-  1. python mqtt_simulator.py     # publish track JSON to MQTT
-  2. python web_app.py            # subscribe, coord transform, browser viz
+Subscribes to a live MQTT detection stream (no simulator required):
+  python web_app.py
+
+Defaults: 34.150.228.188:1883 topic digital_twin/app
+Override with MQTT_BROKER / MQTT_PORT / MQTT_TOPIC.
 
 Open http://localhost:5000/
 """
@@ -14,29 +16,35 @@ import os
 import queue
 import socket
 import threading
+import time
 from pathlib import Path
 
 from flask import Flask, Response, render_template_string, send_from_directory
 import paho.mqtt.client as mqtt
 
-from coordinate_transform import load_model, transform_frame_objects
-from mqtt_format import parse_mqtt_payload
-from mqtt_simulator import DEFAULT_BROKER, DEFAULT_PORT, DEFAULT_TOPIC
+from coordinate_transform import DEFAULT_PERSON_MERGE_PX, load_model, transform_frame_objects
+from mqtt_format import ObjectStreamAssembler
 
 APP_DIR = Path(__file__).resolve().parent
 BACKGROUND_IMAGE = "top-view-bkg.png"
 MODEL_PATH = APP_DIR / "models" / "coordinate_transform_model_2ndF-1k_new.pt"
 
-BROKER_HOST = DEFAULT_BROKER
-BROKER_PORT = DEFAULT_PORT
-MQTT_TOPIC = DEFAULT_TOPIC
+BROKER_HOST = os.environ.get("MQTT_BROKER", "34.150.228.188")
+BROKER_PORT = int(os.environ.get("MQTT_PORT", "1883"))
+MQTT_TOPIC = os.environ.get("MQTT_TOPIC", "digital_twin/app")
 
 TOPVIEW_W = 1920
 TOPVIEW_H = 1080
+SNAPSHOT_INTERVAL = 1 / float(os.environ.get("SNAPSHOT_FPS", "30"))
+OBJECT_TTL = float(os.environ.get("OBJECT_TTL", "0.8"))
+PERSON_MERGE_PX = float(os.environ.get("PERSON_MERGE_PX", str(DEFAULT_PERSON_MERGE_PX)))
 
 app = Flask(__name__)
-message_queue: queue.Queue[str] = queue.Queue()
 transform_model = None
+stream_assembler = ObjectStreamAssembler(ttl=OBJECT_TTL, interval=None)
+# One queue per viewer: a shared queue would split frames between them.
+subscribers: set[queue.Queue[str]] = set()
+subscribers_lock = threading.Lock()
 
 
 def _local_urls(port: int) -> list[str]:
@@ -85,14 +93,12 @@ def _load_transform_model():
   transform_model = load_model(str(MODEL_PATH))
 
 
-def on_mqtt_message(client, userdata, msg):
-  if transform_model is None:
-    return
-  try:
-    payload = msg.payload.decode("utf-8")
-    frame = parse_mqtt_payload(payload.encode("utf-8"))
-    objects = transform_frame_objects(transform_model, frame)
-    out = {
+def publish_frame(frame):
+  objects = transform_frame_objects(
+    transform_model, frame, person_merge_px=PERSON_MERGE_PX
+  )
+  payload = json.dumps(
+    {
       "frame": frame.index,
       "timestamp_ns": frame.timestamp_ns,
       "objects": [
@@ -106,9 +112,51 @@ def on_mqtt_message(client, userdata, msg):
         for obj in objects
       ],
     }
-    message_queue.put(json.dumps(out))
+  )
+  with subscribers_lock:
+    targets = list(subscribers)
+  for subscriber in targets:
+    try:
+      subscriber.put_nowait(payload)
+    except queue.Full:
+      # Drop the frame the viewer has not read yet; only the newest matters.
+      try:
+        subscriber.get_nowait()
+      except queue.Empty:
+        pass
+      try:
+        subscriber.put_nowait(payload)
+      except queue.Full:
+        pass
+
+
+def on_mqtt_message(client, userdata, msg):
+  if transform_model is None:
+    return
+  try:
+    frame = stream_assembler.add(msg.payload)
+    if frame is not None:
+      publish_frame(frame)
   except Exception as exc:
     print(f"[web_app] frame error: {exc}", flush=True)
+
+
+def start_snapshot_publisher():
+  """Emit at a steady rate: the broker delivers objects in uneven bursts."""
+
+  def loop():
+    while True:
+      time.sleep(SNAPSHOT_INTERVAL)
+      if transform_model is None:
+        continue
+      try:
+        frame = stream_assembler.snapshot()
+        if frame is not None:
+          publish_frame(frame)
+      except Exception as exc:
+        print(f"[web_app] snapshot error: {exc}", flush=True)
+
+  threading.Thread(target=loop, daemon=True).start()
 
 
 def start_mqtt_subscriber():
@@ -119,6 +167,10 @@ def start_mqtt_subscriber():
   client.subscribe(MQTT_TOPIC, qos=0)
   threading.Thread(target=client.loop_forever, daemon=True).start()
   print(f"[web_app] MQTT {host}:{BROKER_PORT} topic={MQTT_TOPIC}", flush=True)
+  if BROKER_HOST in ("127.0.0.1", "localhost"):
+    print("[web_app] local MQTT broker (recommended for 30 fps)", flush=True)
+  else:
+    print("[web_app] tip: for smoother 30 fps use local broker: MQTT_BROKER=127.0.0.1", flush=True)
 
 
 @app.route("/background")
@@ -160,16 +212,36 @@ def index():
     #status { font-size: 0.9rem; opacity: 0.85; }
     .header-right { display: flex; align-items: center; gap: 12px; }
     #btn-warning {
-      padding: 8px 16px;
-      background: #b91c1c;
-      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      margin: 0;
+      background: transparent;
       border: none;
-      border-radius: 8px;
-      font-weight: 600;
       cursor: pointer;
-      font-size: 0.9rem;
+      line-height: 0;
+      -webkit-appearance: none;
+      appearance: none;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
     }
-    #btn-warning:hover { background: #991b1b; }
+    #btn-warning:hover,
+    #btn-warning:focus,
+    #btn-warning:focus-visible,
+    #btn-warning:active {
+      background: transparent;
+      border: none;
+      outline: none;
+      box-shadow: none;
+      filter: none;
+      opacity: 1;
+      transform: none;
+    }
+    #btn-warning svg {
+      display: block;
+      pointer-events: none;
+    }
     #warning-banner {
       display: none;
       position: fixed;
@@ -211,7 +283,7 @@ def index():
       border-radius: 12px;
       box-shadow: 0 8px 32px rgba(0,0,0,0.5);
       overflow: hidden;
-      width: min(100vw - 32px, 544px);
+      width: min(100vw - 32px, 960px);
     }
     canvas { display: block; width: 100%; height: auto; }
     #legend {
@@ -220,24 +292,49 @@ def index():
       opacity: 0.75;
       text-align: center;
     }
-    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 12px; vertical-align: middle; }
+    #collision-controls {
+      padding: 0 20px 16px;
+      text-align: center;
+    }
+    #collision-toggle {
+      min-width: 190px;
+      padding: 9px 16px;
+      border: 1px solid #2ea043;
+      border-radius: 8px;
+      background: #163d24;
+      color: #7dffa8;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    #collision-toggle.off {
+      border-color: #6e7681;
+      background: #21262d;
+      color: #9da7b3;
+    }
+    .dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin: 0 4px 0 12px; vertical-align: middle; }
   </style>
 </head>
 <body>
   <div id="warning-banner">
-    <span>⚠ Warning</span>
+    <span id="warning-text">⚠ Warning</span>
     <button class="close" type="button" id="warning-close">Dismiss</button>
   </div>
   <header>
     <div>Safety Warning APP – Top View</div>
     <div class="header-right">
       <div id="status">Connecting…</div>
-      <button type="button" id="btn-warning">Alert</button>
+      <button type="button" id="btn-warning" aria-label="Alert" title="Alert">
+        <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+          <path fill="#f5c518" d="M12 3.1 L21.7 20.3 H2.3 Z"/>
+          <rect fill="#161b22" x="11.15" y="9.1" width="1.7" height="6.2" rx="0.4"/>
+          <circle fill="#161b22" cx="12" cy="17.5" r="1.05"/>
+        </svg>
+      </button>
     </div>
   </header>
   <main>
     <div id="canvas-container">
-      <canvas id="scene" width="544" height="720"></canvas>
+      <canvas id="scene" width="960" height="900"></canvas>
     </div>
   </main>
   <div id="legend">
@@ -245,7 +342,12 @@ def index():
     <span class="dot" style="background:#78ff50"></span>truck
     <span class="dot" style="background:#50b4ff"></span>bus
     <span class="dot" style="background:#ff3232"></span>person
-    · solid = history · dashed = predicted (vehicles)
+    · solid = history · dashed = predicted
+  </div>
+  <div id="collision-controls">
+    <button type="button" id="collision-toggle" aria-pressed="true">
+      Auto collision warning: ON
+    </button>
   </div>
 
   <script>
@@ -256,13 +358,16 @@ def index():
     const H = canvas.height;
     const X_MAX = {{ x_max }};
     const Y_MAX = {{ y_max }};
-    // Center crop: keep middle 50% width (intersection area), full height.
-    const VIEW_X0 = X_MAX * 0.25;
-    const VIEW_X1 = X_MAX * 0.75;
+    const VIEW_X0 = X_MAX * 0.2;
+    const VIEW_X1 = X_MAX * 0.8;
     const VIEW_Y0 = 0;
     const VIEW_Y1 = Y_MAX;
     const VIEW_W = VIEW_X1 - VIEW_X0;
     const VIEW_H = VIEW_Y1 - VIEW_Y0;
+
+    function inView(x, y) {
+      return x >= VIEW_X0 && x <= VIEW_X1 && y >= VIEW_Y0 && y <= VIEW_Y1;
+    }
 
     const CLASS_COLORS = {
       car: '#ffb450',
@@ -271,6 +376,19 @@ def index():
       person: '#ff3232',
     };
     const VEHICLE_CLASSES = new Set(['car', 'truck', 'bus']);
+    const warningBanner = document.getElementById('warning-banner');
+    const warningText = document.getElementById('warning-text');
+    const collisionToggle = document.getElementById('collision-toggle');
+    let autoWarningEnabled = true;
+    let warningMode = null;
+    let activeRiskKey = null;
+    let dismissedRiskKey = null;
+    let dismissedUntil = 0;
+    let activeCollision = null;
+    let lastWarningSoundAt = 0;
+    const WARNING_HOLD_S = 3;
+    let warningHoldUntil = 0;
+    let warningTimer = null;
 
     function playDididi() {
       try {
@@ -290,19 +408,61 @@ def index():
       } catch (e) {}
     }
 
+    function scheduleWarningHold(mode) {
+      warningHoldUntil = performance.now() / 1000 + WARNING_HOLD_S;
+      if (warningTimer) clearTimeout(warningTimer);
+      warningTimer = setTimeout(() => {
+        if (warningMode !== mode) return;
+        // Auto warnings stay up while a collision risk is still active.
+        if (mode === 'auto' && activeCollision && autoWarningEnabled) return;
+        hideWarning();
+      }, WARNING_HOLD_S * 1000);
+    }
+
+    function showWarning(message, mode, sound) {
+      warningText.textContent = message;
+      warningBanner.classList.add('show');
+      warningMode = mode;
+      scheduleWarningHold(mode);
+      if (sound) playDididi();
+    }
+
+    function hideWarning() {
+      warningBanner.classList.remove('show');
+      warningMode = null;
+      if (warningTimer) {
+        clearTimeout(warningTimer);
+        warningTimer = null;
+      }
+    }
+
     document.getElementById('btn-warning').onclick = () => {
-      document.getElementById('warning-banner').classList.add('show');
-      playDididi();
+      showWarning('⚠ Warning', 'manual', true);
     };
     document.getElementById('warning-close').onclick = () => {
-      document.getElementById('warning-banner').classList.remove('show');
+      if (warningMode === 'auto' && activeRiskKey) {
+        dismissedRiskKey = activeRiskKey;
+        dismissedUntil = performance.now() / 1000 + 5;
+      }
+      activeCollision = null;
+      hideWarning();
+    };
+    collisionToggle.onclick = () => {
+      autoWarningEnabled = !autoWarningEnabled;
+      collisionToggle.classList.toggle('off', !autoWarningEnabled);
+      collisionToggle.setAttribute('aria-pressed', String(autoWarningEnabled));
+      collisionToggle.textContent =
+        'Auto collision warning: ' + (autoWarningEnabled ? 'ON' : 'OFF');
+      if (!autoWarningEnabled) {
+        activeCollision = null;
+        activeRiskKey = null;
+        if (warningMode === 'auto') hideWarning();
+      }
     };
 
     function scale(x, y) {
-      const cx = Math.max(VIEW_X0, Math.min(VIEW_X1, x));
-      const cy = Math.max(VIEW_Y0, Math.min(VIEW_Y1, y));
-      const sx = ((cx - VIEW_X0) / VIEW_W) * W;
-      const sy = ((cy - VIEW_Y0) / VIEW_H) * H;
+      const sx = ((x - VIEW_X0) / VIEW_W) * W;
+      const sy = ((y - VIEW_Y0) / VIEW_H) * H;
       return [sx, sy];
     }
 
@@ -312,31 +472,189 @@ def index():
     bgImg.src = '/background';
 
     const objectHistory = new Map();
-    const HISTORY_LEN = 8;
-    const PREDICT_POINTS = 10;
+    const objectClasses = new Map();
+    const predictVelocity = new Map();
+    const HISTORY_LEN = 40;
+    const HISTORY_WINDOW_S = 2.5;
+    const FIT_WINDOW_S = 1.0;
+    const PERSON_FIT_WINDOW_S = 1.4;
+    const PREDICT_HORIZON_S = 3.2;
+    const PREDICT_HORIZON_PERSON_S = 6.4;
+    const PREDICT_POINTS = 32;
+    const MAX_PERSON_PREDICTION_LENGTH = 400;
+    // Below this the heading is noise, and the arrow would be a few px long.
+    const MIN_SPEED = 10;
     const MAX_DISPLACEMENT = 180;
+    const COLLISION_TIME_TOLERANCE_S = 0.8;
+    const recvTimes = [];
+    let recvFps = 0;
 
-    function linearPredict(positions, numFuture) {
-      if (positions.length < 3) return [];
-      const n = positions.length;
-      const t = Array.from({length: n}, (_, i) => i);
-      const x = positions.map(p => p[0]);
-      const y = positions.map(p => p[1]);
-      let sumT = 0, sumX = 0, sumY = 0, sumTT = 0, sumTX = 0, sumTY = 0;
-      for (let i = 0; i < n; i++) {
-        sumT += t[i]; sumX += x[i]; sumY += y[i];
-        sumTT += t[i] * t[i];
-        sumTX += t[i] * x[i]; sumTY += t[i] * y[i];
+    function noteRecv() {
+      const now = performance.now() / 1000;
+      recvTimes.push(now);
+      const cutoff = now - 1.0;
+      while (recvTimes.length && recvTimes[0] < cutoff) recvTimes.shift();
+      recvFps = recvTimes.length;
+    }
+
+    // Samples arrive at irregular intervals, so a two-point difference swings
+    // wildly. Least squares over a time window gives px/s that stays put.
+    function fitVelocity(hist, now, fitWindow) {
+      let n = 0, sumT = 0, sumX = 0, sumY = 0, sumTT = 0, sumTX = 0, sumTY = 0;
+      const base = hist[hist.length - 1][2];
+      for (let i = hist.length - 1; i >= 0; i--) {
+        const t = hist[i][2];
+        if (now - t > fitWindow) break;
+        const dt = t - base;
+        n++;
+        sumT += dt; sumX += hist[i][0]; sumY += hist[i][1];
+        sumTT += dt * dt; sumTX += dt * hist[i][0]; sumTY += dt * hist[i][1];
       }
-      const ax = (n * sumTX - sumT * sumX) / (n * sumTT - sumT * sumT);
-      const bx = (sumX - ax * sumT) / n;
-      const ay = (n * sumTY - sumT * sumY) / (n * sumTT - sumT * sumT);
-      const by = (sumY - ay * sumT) / n;
+      if (n < 3) return null;
+      const denom = n * sumTT - sumT * sumT;
+      if (Math.abs(denom) < 1e-6) return null;
+      return {
+        vx: (n * sumTX - sumT * sumX) / denom,
+        vy: (n * sumTY - sumT * sumY) / denom,
+      };
+    }
+
+    function updatePredictVelocity(id, hist, now, alpha, fitWindow) {
+      const fit = fitVelocity(hist, now, fitWindow);
+      if (!fit) return;
+      const stored = predictVelocity.get(id);
+      if (!stored) {
+        predictVelocity.set(id, { vx: fit.vx, vy: fit.vy });
+        return;
+      }
+      stored.vx = alpha * fit.vx + (1 - alpha) * stored.vx;
+      stored.vy = alpha * fit.vy + (1 - alpha) * stored.vy;
+    }
+
+    function buildPredictionPoints(id, hist, horizon) {
+      const stored = predictVelocity.get(id);
+      if (!stored || hist.length < 2) return [];
+      const speed = Math.hypot(stored.vx, stored.vy);
+      if (speed < MIN_SPEED) return [];
+      const effectiveHorizon = objectClasses.get(id) === 'person'
+        ? Math.min(horizon, MAX_PERSON_PREDICTION_LENGTH / speed)
+        : horizon;
+      const last = hist[hist.length - 1];
       const out = [];
-      for (let ti = n; ti < n + numFuture; ti++) {
-        out.push([ax * ti + bx, ay * ti + by]);
+      for (let i = 1; i <= PREDICT_POINTS; i++) {
+        const dt = (effectiveHorizon * i) / PREDICT_POINTS;
+        out.push([last[0] + stored.vx * dt, last[1] + stored.vy * dt]);
       }
       return out;
+    }
+
+    function predictedLine(obj) {
+      const hist = objectHistory.get(obj.id);
+      const velocity = predictVelocity.get(obj.id);
+      if (!hist || hist.length < 2 || !velocity) return null;
+      const speed = Math.hypot(velocity.vx, velocity.vy);
+      if (speed < MIN_SPEED) return null;
+      let horizon = obj.class === 'person'
+        ? PREDICT_HORIZON_PERSON_S
+        : PREDICT_HORIZON_S;
+      if (obj.class === 'person') {
+        horizon = Math.min(horizon, MAX_PERSON_PREDICTION_LENGTH / speed);
+      }
+      const last = hist[hist.length - 1];
+      return {
+        id: obj.id,
+        cls: obj.class,
+        horizon,
+        start: { x: last[0], y: last[1] },
+        end: {
+          x: last[0] + velocity.vx * horizon,
+          y: last[1] + velocity.vy * horizon,
+        },
+      };
+    }
+
+    function segmentIntersection(a, b) {
+      const rx = a.end.x - a.start.x;
+      const ry = a.end.y - a.start.y;
+      const sx = b.end.x - b.start.x;
+      const sy = b.end.y - b.start.y;
+      const denom = rx * sy - ry * sx;
+      if (Math.abs(denom) < 1e-6) return null;
+      const qpx = b.start.x - a.start.x;
+      const qpy = b.start.y - a.start.y;
+      const u = (qpx * sy - qpy * sx) / denom;
+      const v = (qpx * ry - qpy * rx) / denom;
+      if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+      return {
+        x: a.start.x + u * rx,
+        y: a.start.y + u * ry,
+        timeA: u * a.horizon,
+        timeB: v * b.horizon,
+      };
+    }
+
+    function findCollisionRisk(items) {
+      const vehicles = [];
+      const people = [];
+      for (const obj of items) {
+        const line = predictedLine(obj);
+        if (!line) continue;
+        if (obj.class === 'person') people.push(line);
+        else if (VEHICLE_CLASSES.has(obj.class)) vehicles.push(line);
+      }
+
+      let earliest = null;
+      for (const vehicle of vehicles) {
+        for (const person of people) {
+          const hit = segmentIntersection(vehicle, person);
+          if (!hit) continue;
+          if (Math.abs(hit.timeA - hit.timeB) > COLLISION_TIME_TOLERANCE_S) {
+            continue;
+          }
+          const eta = Math.max(hit.timeA, hit.timeB);
+          if (!earliest || eta < earliest.eta) {
+            earliest = {
+              vehicleId: vehicle.id,
+              personId: person.id,
+              x: hit.x,
+              y: hit.y,
+              eta,
+            };
+          }
+        }
+      }
+      return earliest;
+    }
+
+    function updateCollisionWarning(items) {
+      if (!autoWarningEnabled) return;
+      const now = performance.now() / 1000;
+      const risk = findCollisionRisk(items);
+      if (!risk) {
+        activeRiskKey = null;
+        dismissedRiskKey = null;
+        // Keep the banner and collision marker up for the hold window.
+        if (now < warningHoldUntil && warningMode === 'auto') return;
+        activeCollision = null;
+        if (warningMode === 'auto') hideWarning();
+        return;
+      }
+
+      activeCollision = risk;
+      const previousKey = activeRiskKey;
+      const riskKey = risk.vehicleId + '|' + risk.personId;
+      activeRiskKey = riskKey;
+      if (dismissedRiskKey === riskKey && now < dismissedUntil) return;
+      const shouldSound =
+        riskKey !== previousKey || now - lastWarningSoundAt >= 10;
+      if (shouldSound) lastWarningSoundAt = now;
+      showWarning('⚠ Warning', 'auto', shouldSound);
+    }
+
+    function clearTrack(id) {
+      objectHistory.delete(id);
+      objectClasses.delete(id);
+      predictVelocity.delete(id);
     }
 
     function clearCanvas() {
@@ -356,34 +674,58 @@ def index():
       return CLASS_COLORS[obj.class] || '#cccccc';
     }
 
-    function drawFrame(message) {
-      const activeIds = new Set((message.objects || []).map(o => o.id));
+    function updateObjectHistory(message) {
+      const items = message.objects || [];
+      const activeIds = new Set(items.map(o => o.id));
+      const now = performance.now() / 1000;
 
       for (const id of Array.from(objectHistory.keys())) {
-        if (!activeIds.has(id)) objectHistory.delete(id);
+        if (!activeIds.has(id)) clearTrack(id);
       }
 
-      clearCanvas();
-
-      const items = message.objects || [];
       for (const obj of items) {
         const id = obj.id;
+        if (!inView(obj.x, obj.y)) {
+          clearTrack(id);
+          continue;
+        }
+        objectClasses.set(id, obj.class);
         const cx = obj.x, cy = obj.y;
         if (!objectHistory.has(id)) objectHistory.set(id, []);
         const hist = objectHistory.get(id);
         if (hist.length > 0) {
           const last = hist[hist.length - 1];
           const dx = cx - last[0], dy = cy - last[1];
-          if (dx * dx + dy * dy > MAX_DISPLACEMENT * MAX_DISPLACEMENT) hist.length = 0;
+          if (dx * dx + dy * dy > MAX_DISPLACEMENT * MAX_DISPLACEMENT) {
+            hist.length = 0;
+            predictVelocity.delete(id);
+          } else if (dx === 0 && dy === 0) {
+            continue;
+          }
         }
-        hist.push([cx, cy]);
-        if (hist.length > HISTORY_LEN) hist.shift();
+        hist.push([cx, cy, now]);
+        while (hist.length > HISTORY_LEN || (hist.length > 2 && now - hist[0][2] > HISTORY_WINDOW_S)) {
+          hist.shift();
+        }
+        if (hist.length >= 2) {
+          const isPerson = obj.class === 'person';
+          const alpha = isPerson ? 0.08 : 0.12;
+          const fitWindow = isPerson ? PERSON_FIT_WINDOW_S : FIT_WINDOW_S;
+          updatePredictVelocity(id, hist, now, alpha, fitWindow);
+        }
       }
+    }
 
-      for (const obj of items) {
+    function renderScene(message) {
+      clearCanvas();
+
+      const items = message.objects || [];
+      const visibleItems = items.filter(obj => inView(obj.x, obj.y));
+
+      for (const obj of visibleItems) {
         const color = colorFor(obj);
         const hist = objectHistory.get(obj.id) || [];
-        if (hist.length >= 2) {
+        if (hist.length >= 2 && obj.class !== 'person') {
           ctx.strokeStyle = color;
           ctx.globalAlpha = 0.55;
           ctx.lineWidth = 2;
@@ -399,13 +741,16 @@ def index():
           ctx.globalAlpha = 1;
         }
 
-        if (VEHICLE_CLASSES.has(obj.class) && hist.length >= 3) {
-          const predicted = linearPredict(hist, PREDICT_POINTS);
+        if (hist.length >= 2) {
+          const isPerson = obj.class === 'person';
+          const horizon = isPerson ? PREDICT_HORIZON_PERSON_S : PREDICT_HORIZON_S;
+          const predicted = buildPredictionPoints(obj.id, hist, horizon);
           if (predicted.length > 0) {
             const last = hist[hist.length - 1];
             const [sx0, sy0] = scale(last[0], last[1]);
             ctx.strokeStyle = color;
-            ctx.setLineDash([6, 4]);
+            ctx.globalAlpha = 0.7;
+            ctx.setLineDash([8, 5]);
             ctx.lineWidth = 2;
             ctx.beginPath();
             ctx.moveTo(sx0, sy0);
@@ -415,16 +760,17 @@ def index():
             });
             ctx.stroke();
             ctx.setLineDash([]);
+            ctx.globalAlpha = 1;
           }
         }
       }
 
       ctx.font = '11px system-ui';
       ctx.textBaseline = 'middle';
-      for (const obj of items) {
+      for (const obj of visibleItems) {
         const [sx, sy] = scale(obj.x, obj.y);
         const color = colorFor(obj);
-        const radius = obj.class === 'person' ? 5 : 7;
+        const radius = obj.class === 'person' ? 8 : 10;
         ctx.beginPath();
         ctx.fillStyle = color;
         ctx.arc(sx, sy, radius, 0, Math.PI * 2);
@@ -436,18 +782,37 @@ def index():
         ctx.fillText(obj.id.replace('_', ' '), sx + radius + 4, sy);
       }
 
+      if (activeCollision && inView(activeCollision.x, activeCollision.y)) {
+        const [cx, cy] = scale(activeCollision.x, activeCollision.y);
+        const pulse = 13 + 4 * Math.sin(performance.now() / 120);
+        ctx.strokeStyle = '#ff2020';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, pulse, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx - 8, cy);
+        ctx.lineTo(cx + 8, cy);
+        ctx.moveTo(cx, cy - 8);
+        ctx.lineTo(cx, cy + 8);
+        ctx.stroke();
+      }
+
       ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      ctx.fillRect(8, 8, 200, 52);
+      ctx.fillRect(8, 8, 200, 70);
       ctx.fillStyle = '#7dffa8';
       ctx.font = 'bold 13px system-ui';
       ctx.fillText('LIVE', 16, 24);
       ctx.fillStyle = '#e6edf3';
       ctx.font = '12px system-ui';
       ctx.fillText('frame ' + message.frame, 16, 42);
-      ctx.fillText('objects ' + items.length, 16, 56);
+      ctx.fillText('objects ' + visibleItems.length, 16, 56);
+      ctx.fillText('recv ' + recvFps.toFixed(0) + ' fps', 16, 70);
     }
 
     clearCanvas();
+    let latestFrame = null;
     const source = new EventSource('/stream');
     source.onopen = () => {
       statusEl.textContent = 'Connected – MQTT top view stream';
@@ -457,11 +822,23 @@ def index():
     };
     source.onmessage = (event) => {
       try {
-        drawFrame(JSON.parse(event.data));
+        noteRecv();
+        latestFrame = JSON.parse(event.data);
+        updateObjectHistory(latestFrame);
+        updateCollisionWarning(latestFrame.objects || []);
+        statusEl.textContent = 'Connected – recv ' + recvFps.toFixed(0) + ' fps';
       } catch (e) {
         console.error('Parse error', e);
       }
     };
+
+    function renderLoop() {
+      if (latestFrame !== null) {
+        renderScene(latestFrame);
+      }
+      requestAnimationFrame(renderLoop);
+    }
+    requestAnimationFrame(renderLoop);
   </script>
 </body>
 </html>
@@ -471,10 +848,17 @@ def index():
 
 @app.route("/stream")
 def stream():
+  subscriber: queue.Queue[str] = queue.Queue(maxsize=1)
+  with subscribers_lock:
+    subscribers.add(subscriber)
+
   def event_stream():
-    while True:
-      payload = message_queue.get()
-      yield f"data: {payload}\n\n"
+    try:
+      while True:
+        yield f"data: {subscriber.get()}\n\n"
+    finally:
+      with subscribers_lock:
+        subscribers.discard(subscriber)
 
   return Response(event_stream(), mimetype="text/event-stream")
 
@@ -483,6 +867,7 @@ if __name__ == "__main__":
   port = int(os.environ.get("PORT", "5000"))
   _load_transform_model()
   start_mqtt_subscriber()
+  start_snapshot_publisher()
   print("[web_app] Open in browser:", flush=True)
   for url in _local_urls(port):
     print(f"  {url}", flush=True)

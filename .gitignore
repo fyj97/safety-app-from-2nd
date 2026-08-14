@@ -9,3 +9,6 @@ output_mqtt_test/
 *.gif
 *.mp4
 .DS_Store
+trackL2ndFloor-*/
+trackL2ndFloor-*.zip
+mqtt_live_capture.log

@@ -22,7 +22,7 @@ from visualize import DEFAULT_BACKGROUND, TopViewAnimator
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_MODEL = ROOT / "models" / "coordinate_transform_model_2ndF-1k_new.pt"
-DEFAULT_TRACK_DIR = ROOT / "sample_data" / "track"
+DEFAULT_TRACK_DIR = ROOT / "trackL2ndFloor-D-2022-06-25_T-02_00_01"
 
 
 def transform_frame(frame, model) -> list[dict]:

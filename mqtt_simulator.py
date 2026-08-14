@@ -11,6 +11,7 @@ Then in another terminal:
 from __future__ import annotations
 
 import argparse
+import os
 import random
 import threading
 import time
@@ -22,13 +23,28 @@ from mqtt_format import frame_to_json, frame_to_raw_txt, read_track_file_for_mqt
 from track_parser import list_frame_range
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_TRACK_DIR = ROOT / "sample_data" / "track"
+DEFAULT_TRACK_DIR = ROOT / "trackL2ndFloor-D-2022-06-25_T-02_00_01"
 
-DEFAULT_BROKER = "broker.emqx.io"
-DEFAULT_PORT = 1883
-DEFAULT_TOPIC = "digital_twin/detection"
+DEFAULT_BROKER = os.environ.get("MQTT_BROKER", "broker.emqx.io")
+DEFAULT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
+DEFAULT_TOPIC = os.environ.get("MQTT_TOPIC", "digital_twin/detection")
 DEFAULT_SOURCE_FPS = 30.0
 DEFAULT_PUBLISH_FPS = 10.0
+
+
+def collect_frame_paths(track_dir: Path, start: int, end: int, frame_step: int) -> list[Path]:
+  paths: list[Path] = []
+  for path in track_dir.glob("*.txt"):
+    if not path.stem.isdigit():
+      continue
+    frame_idx = int(path.stem)
+    if frame_idx < start or frame_idx > end:
+      continue
+    if frame_step > 1 and (frame_idx - start) % frame_step != 0:
+      continue
+    paths.append(path)
+  paths.sort(key=lambda p: int(p.stem))
+  return paths
 
 
 def on_connect(client, userdata, flags, reason_code, properties):
@@ -68,7 +84,11 @@ def main() -> None:
     default=None,
     help="Publish every Nth frame (default: round(source_fps / fps))",
   )
-  parser.add_argument("--no-downsample", action="store_true", help="Publish every frame (no skip)")
+  parser.add_argument(
+    "--no-downsample",
+    action="store_true",
+    help="Publish every source frame without skipping (default: skip to match --fps vs --source-fps)",
+  )
   parser.add_argument("--loop", action="store_true", help="Loop video when finished")
   parser.add_argument(
     "--format",
@@ -91,12 +111,21 @@ def main() -> None:
   else:
     frame_step = max(1, round(args.source_fps / args.fps))
 
+  frame_paths = collect_frame_paths(args.track_dir, args.start, end, frame_step)
+  if not frame_paths:
+    raise RuntimeError(f"No track frames in range {args.start}-{end}")
+
+  interval = 1.0 / args.fps
   print(f"[simulator] broker={args.broker}:{args.port} topic={args.topic}")
   print(f"[simulator] track={args.track_dir}")
   print(
-    f"[simulator] frames {args.start}-{end} ({total} available), "
+    f"[simulator] frames {args.start}-{end} ({len(frame_paths)} to publish, {total} on disk), "
     f"publish {args.fps} fps, downsample 1/{frame_step} (source ~{args.source_fps} fps)"
   )
+  if args.broker in ("127.0.0.1", "localhost"):
+    print("[simulator] local MQTT broker (recommended for 30 fps)", flush=True)
+  else:
+    print("[simulator] tip: for smoother 30 fps use local broker: MQTT_BROKER=127.0.0.1", flush=True)
   print(f"[simulator] format={args.format}")
 
   client_id = f"track-sim-{random.randint(0, 10000)}"
@@ -112,12 +141,9 @@ def main() -> None:
   try:
     while True:
       sent = 0
-      for path in sorted(args.track_dir.glob("*.txt"), key=lambda p: int(p.stem)):
+      next_t = time.perf_counter()
+      for path in frame_paths:
         frame_idx = int(path.stem)
-        if frame_idx < args.start or frame_idx > end:
-          continue
-        if not args.no_downsample and ((frame_idx - args.start) % frame_step) != 0:
-          continue
 
         if args.vehicles_only:
           from track_parser import read_track_file
@@ -128,13 +154,19 @@ def main() -> None:
 
         publish_frame(client, args.topic, frame, args.format)
         sent += 1
-        if sent % 30 == 0:
-          print(f"[simulator] published frame {frame_idx} ({sent} total)")
-        time.sleep(1.0 / args.fps)
+        if sent % 300 == 0:
+          print(f"[simulator] published frame {frame_idx} ({sent} total)", flush=True)
+
+        next_t += interval
+        sleep_s = next_t - time.perf_counter()
+        if sleep_s > 0:
+          time.sleep(sleep_s)
+        else:
+          next_t = time.perf_counter()
 
       if not args.loop:
         break
-      print("[simulator] loop restart")
+      print("[simulator] loop restart", flush=True)
   finally:
     client.loop_stop()
     client.disconnect()
